@@ -1,5 +1,7 @@
 # Setpoint Lab
 
+**Live demo: https://setpoint-lab.onrender.com** (free tier — may take ~30s to wake)
+
 A small-scale, runnable simulation of a plant optimization loop for a copper
 SX–EW (solvent extraction → electrowinning) line — built to explore, in code,
 the pattern behind Mariana Minerals' PlantOS: **inline sensing replaces manual
