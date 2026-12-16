@@ -188,11 +188,22 @@ function audit(event) {
 // ---------------------------------------------------------------------------
 const learning = (() => {
   try {
-    return JSON.parse(fs.readFileSync(LEARNING_FILE, "utf8"));
+    const parsed = JSON.parse(fs.readFileSync(LEARNING_FILE, "utf8"));
+    if (!parsed.contexts) parsed.contexts = {};
+    if (!Array.isArray(parsed.history)) parsed.history = [];
+    return parsed;
   } catch {
-    return { contexts: {} };
+    return { contexts: {}, history: [] };
   }
 })();
+// One training example per proposal, kept forever (capped) so the
+// /training-data page can show EVERYTHING the optimizer has learned from:
+// pending examples carry no label and change no weights; an approval is a
+// positive label that raises the context's weight; a rejection lowers it;
+// a measured payoff adds the reward signal.
+function historyEntry(id) {
+  return learning.history.find((h) => h.id === id);
+}
 function saveLearning() {
   fs.writeFileSync(LEARNING_FILE, JSON.stringify(learning, null, 2));
 }
@@ -207,19 +218,25 @@ function ctxStats(key) {
   return learning.contexts[key];
 }
 function learningBonus(key) {
+  // APPROVAL-ONLY learning (operator's rule): an approval is a trustworthy
+  // positive label — the move was judged correct. A rejection proves
+  // nothing (the operator may have other reasons), so rejections are
+  // recorded for display but NEVER lower a weight. Pending = no label.
   const c = learning.contexts[key];
-  if (!c || c.approved + c.rejected === 0) return { bonus: 0, note: null };
-  const acceptRate = (c.approved + 1) / (c.approved + c.rejected + 2); // Laplace-smoothed
-  let bonus = 7 * (acceptRate - 0.5);
+  if (!c || c.approved === 0) return { bonus: 0, note: null };
+  let bonus = Math.min(6, c.approved * 1.2); // grows with each approval, capped
   let payoffNote = "";
   if (c.payoffCount > 0) {
     const avg = c.payoffSum / c.payoffCount;
+    // The reward signal is measured reality, so it may pull the weight
+    // down if approved moves keep losing money — that's the plant talking,
+    // not an ambiguous human signal.
     bonus += Math.max(-8, Math.min(8, avg * 0.25));
     payoffNote = `, realized ${avg >= 0 ? "+" : ""}$${avg.toFixed(0)}/h avg over ${c.payoffCount} measured`;
   }
   const note =
-    c.approved + c.rejected >= 2
-      ? `Learned: operators approved ${c.approved} of ${c.approved + c.rejected} similar moves${payoffNote}.`
+    c.approved >= 2
+      ? `Learned: operators approved ${c.approved} similar moves${payoffNote}.`
       : null;
   return { bonus, note };
 }
@@ -286,12 +303,27 @@ function runOptimizer(reason = "scheduled") {
     createdAt: new Date().toISOString(),
   };
   proposals.set(proposal.id, proposal);
+  learning.history.push({
+    id: proposal.id,
+    at: proposal.createdAt,
+    context: proposal.context,
+    variable: proposal.variable,
+    from: proposal.from,
+    to: proposal.to,
+    predictedGain: proposal.predictedGain,
+    status: "pending", // no label yet — contributes nothing until decided
+    realizedGain: null,
+  });
+  if (learning.history.length > 300) learning.history.splice(0, learning.history.length - 300);
+  saveLearning();
   // Keep at most 5 pending proposals — expire the oldest so the queue
   // always shows the most recent thinking, never an overwhelming stack.
   const pending = [...proposals.values()].filter((p) => p.status === "pending");
   while (pending.length > 5) {
     const oldest = pending.shift();
     oldest.status = "expired";
+    const he = historyEntry(oldest.id);
+    if (he) he.status = "expired"; // never decided — no weight change
     proposals.delete(oldest.id);
     audit({ type: "proposal", action: "expired", proposalId: oldest.id, variable: oldest.variable, from: oldest.from, to: oldest.to });
     broadcast("proposal-expired", { id: oldest.id });
@@ -318,6 +350,29 @@ app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
 
 app.get("/api/state", (_req, res) => res.json({ ...snapshot(), proposals: [...proposals.values()] }));
+
+// The full training dataset behind the learning layer — every proposal ever
+// made, its label (approved / rejected / undecided), its reward once
+// measured, and the learned weight per context. Approval raises a weight;
+// rejection and indecision change nothing.
+app.get("/api/training-data", (_req, res) => {
+  const contexts = Object.entries(learning.contexts).map(([key, c]) => {
+    const [variable, direction, band] = key.split(":");
+    const { bonus } = learningBonus(key);
+    return {
+      context: key, variable, direction, band,
+      proposed: learning.history.filter((h) => h.context === key).length,
+      approved: c.approved,
+      rejected: c.rejected, // display only — never affects the weight
+      avgRealizedGain: c.payoffCount ? +(c.payoffSum / c.payoffCount).toFixed(1) : null,
+      payoffsMeasured: c.payoffCount,
+      weight: +bonus.toFixed(2),
+    };
+  }).sort((a, b) => b.weight - a.weight);
+  res.json({ summary: learningSummary(), contexts, history: [...learning.history].reverse() });
+});
+
+app.get("/training-data", (_req, res) => res.sendFile(path.join(__dirname, "public", "training-data.html")));
 
 app.get("/api/audit", (_req, res) => {
   if (!fs.existsSync(AUDIT_FILE)) return res.json([]);
@@ -348,6 +403,8 @@ app.post("/api/proposals/:id/approve", (req, res) => {
   p.status = "approved";
   const st = ctxStats(p.context);
   st.approved += 1;
+  const heA = historyEntry(p.id);
+  if (heA) heA.status = "approved";
   saveLearning();
   audit({ type: "operator", action: "approve", proposalId: p.id, variable: p.variable, from: p.from, to: p.to });
   broadcast("proposal", p);
@@ -360,6 +417,8 @@ app.post("/api/proposals/:id/approve", (req, res) => {
     const c = ctxStats(p.context);
     c.payoffSum += realized;
     c.payoffCount += 1;
+    const heP = historyEntry(p.id);
+    if (heP) heP.realizedGain = realized;
     saveLearning();
     audit({ type: "learning", action: "payoff", proposalId: p.id, context: p.context, detail: `Realized gain ${realized >= 0 ? "+" : ""}$${realized}/h vs predicted +$${p.predictedGain}/h (30 s window, feed drift included).` });
     broadcast("learning", learningSummary());
@@ -372,7 +431,9 @@ app.post("/api/proposals/:id/reject", (req, res) => {
   if (!p || p.status !== "pending") return res.status(404).json({ error: "No pending proposal with that id." });
   p.status = "rejected";
   const st = ctxStats(p.context);
-  st.rejected += 1;
+  st.rejected += 1; // counted for display only — rejections never move weights
+  const heR = historyEntry(p.id);
+  if (heR) heR.status = "rejected";
   saveLearning();
   audit({ type: "operator", action: "reject", proposalId: p.id, variable: p.variable, from: p.from, to: p.to });
   broadcast("proposal", p);
@@ -413,7 +474,11 @@ app.post("/api/reset", (_req, res) => {
   state.feedGradeTarget = 27.5;
   state.feedGrade = 27.5;
   state.history = [];
-  for (const p of proposals.values()) if (p.status === "pending") p.status = "superseded";
+  for (const p of proposals.values()) if (p.status === "pending") {
+    p.status = "superseded";
+    const he = historyEntry(p.id);
+    if (he) he.status = "superseded"; // never decided — no weight change
+  }
   audit({ type: "operator", action: "reset", detail: "Plant reset to nominal set-points and feed grade." });
   broadcast("tick", snapshot());
   res.json({ ok: true });

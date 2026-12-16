@@ -25,15 +25,21 @@ Node 18+. No build step, no database. State is in memory; the audit log is an
 append-only file at `data/audit.jsonl`.
 
 **Learning layer.** Operator decisions are training data: every proposal is
-tagged with a context (variable, direction, feed-grade band), approvals and
-rejections are recorded as preferences, and 30 s after each approval the
-objective is re-measured to record the realized gain vs. the predicted one.
-A contextual-bandit bonus then re-ranks future proposals toward moves this
-operator accepts that actually paid off — physics still vetoes, since a
-candidate must improve the raw model score before any learned bonus applies.
-Stats persist in `data/learning.json`. It is deliberately the first rung of
-the ladder: supervised, human-in-the-loop learning now; the dataset it
-accumulates is what a future RL controller would train on.
+tagged with a context (variable, direction, feed-grade band) and kept as a
+training example. Learning is **approval-only** by design — an approval is a
+trustworthy positive label and raises that context's weight; a rejection
+proves nothing (the operator may have other reasons), so rejections and
+undecided proposals are recorded but never change a weight. Thirty seconds
+after each approval the objective is re-measured and the realized gain vs.
+the predicted one is stored as the reward; rewards are measured reality, so
+losing approvals can pull a weight back down. The learned bonus re-ranks
+future proposals toward moves that were approved and actually paid off —
+physics still vetoes, since a candidate must improve the raw model score
+before any learned weight applies. Everything is inspectable at
+**`/training-data`** (weights by context + every example with its label and
+reward). Stats persist in `data/learning.json`. It is deliberately the first
+rung of the ladder: supervised, human-in-the-loop learning now; the dataset
+it accumulates is what a future RL controller would train on.
 
 ## What to try
 
