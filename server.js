@@ -58,19 +58,39 @@ function predictTemp(currentDensity) {
 // ---------------------------------------------------------------------------
 function modelKPIs(s, feedGrade) {
   const temp = predictTemp(s.currentDensity);
-  // Recovery: helped by current density and acid up to an optimum, hurt by
-  // excessive flow (less residence time) and low feed grade.
+  // Recovery has INTERIOR optima — every dial helps up to a point, then hurts:
+  // - current density: saturating gain (current efficiency), plus an
+  //   over-temperature penalty once the cells run hot
+  // - acid: peaks near ~178 g/L; too little starves the reaction, too much
+  //   wastes reagent and corrodes
+  // - flow: residence time — faster flow ALWAYS trades recovery away,
+  //   slower flow always buys it back (at the cost of throughput)
+  const cdGain = 13 * (1 - Math.exp(-(s.currentDensity - 170) / 95));
+  const acidPenalty = Math.abs(s.acidConc - 178) * 0.055;
+  const heatPenalty = Math.max(0, temp - 57) * 0.55;
+  // Residence-time penalty is convex: gentle at first, then steep — past
+  // ~125 L/min the liquid simply doesn't sit in the cells long enough.
+  // It bites HARDER when the feed is weak: with less copper per liter,
+  // contact time is worth more, so the right response to a grade drop is
+  // to slow down, not speed up.
+  const flowPenalty =
+    ((s.flowRate - 105) * 0.085 + Math.pow(Math.max(0, s.flowRate - 125), 2) * 0.013) *
+    (1 + Math.max(0, 26 - feedGrade) * 0.07);
   let recovery =
-    78 +
-    (s.currentDensity - 280) * 0.045 +
-    (s.acidConc - 165) * 0.06 -
-    Math.max(0, s.flowRate - 110) * 0.05 -
+    74 +
+    cdGain -
+    acidPenalty -
+    heatPenalty -
+    flowPenalty -
     Math.max(0, 24 - feedGrade) * 0.55;
-  recovery = Math.max(55, Math.min(96, recovery));
+  recovery = Math.max(48, Math.min(95, recovery));
   // Energy per kg Cu rises steeply with current density, falls with recovery.
   const energyPerKg = Math.max(
-    1.1,
-    1.55 + (s.currentDensity - 300) * 0.006 + (92 - recovery) * 0.012
+    1.05,
+    1.5 +
+      (s.currentDensity - 300) * 0.0075 +
+      (92 - recovery) * 0.012 +
+      Math.max(0, s.flowRate - 120) * 0.004 // pumping + current-efficiency loss at high flow
   );
   // Reagent (acid) consumption scales with flow and acid set-point.
   const reagentKgPerH = (s.flowRate * s.acidConc) / 1000;
@@ -79,9 +99,14 @@ function modelKPIs(s, feedGrade) {
   return { temp, recovery, energyPerKg, reagentKgPerH, productionKgPerH };
 }
 
-// Optimizer objective: reward recovery and production, penalize energy.
+// Optimizer objective, in rough $/h: copper produced is revenue; total
+// energy and acid are costs. Because recovery falls as flow rises while
+// throughput rises, and energy/reagent scale with the dials, the best move
+// CHANGES with conditions — sometimes flow up, sometimes flow down,
+// sometimes current or acid — instead of ratcheting one dial to its max.
 function score(k) {
-  return k.recovery * 1.0 + k.productionKgPerH * 0.25 - k.energyPerKg * 2.2;
+  const totalEnergyKwhPerH = k.energyPerKg * k.productionKgPerH;
+  return k.productionKgPerH * 7.5 - totalEnergyKwhPerH * 1.1 - k.reagentKgPerH * 2.2;
 }
 
 // ---------------------------------------------------------------------------
@@ -101,8 +126,10 @@ const noise = (amp) => (Math.random() - 0.5) * 2 * amp;
 
 function tick() {
   state.t += 1;
-  // Slow drift on the feed grade target + pull toward it + noise.
+  // Feed grade wanders like a real upstream process: mostly small drift,
+  // occasionally a step change when the ore body / blend shifts.
   if (Math.random() < 0.02) state.feedGradeTarget += noise(1.2);
+  if (Math.random() < 0.004) state.feedGradeTarget += noise(4.5);
   state.feedGradeTarget = Math.max(16, Math.min(34, state.feedGradeTarget));
   state.feedGrade += (state.feedGradeTarget - state.feedGrade) * 0.08 + noise(0.15);
 
@@ -155,7 +182,7 @@ const proposals = new Map(); // id -> proposal
 function runOptimizer(reason = "scheduled") {
   const current = modelKPIs(state.setpoints, state.feedGrade);
   const currentScore = score(current);
-  const steps = { flowRate: [-8, 8], currentDensity: [-12, 12], acidConc: [-5, 5] };
+  const steps = { flowRate: [-12, -6, 6, 12], currentDensity: [-20, -10, 10, 20], acidConc: [-8, -4, 4, 8] };
   let best = null;
 
   for (const [key, deltas] of Object.entries(steps)) {
@@ -165,7 +192,7 @@ function runOptimizer(reason = "scheduled") {
       if (!check.ok) continue; // optimizer never proposes outside the envelope
       const k = modelKPIs(candidate, state.feedGrade);
       const s = score(k);
-      if (s > currentScore + 0.15 && (!best || s > best.score)) {
+      if (s > currentScore + 2.0 && (!best || s > best.score)) {
         best = { key, delta: d, candidate, kpis: k, score: s };
       }
     }
