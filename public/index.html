@@ -113,7 +113,7 @@
   <aside>
     <section class="card">
       <h2>Optimizer proposals — nothing applies without you</h2>
-      <div id="proposals"><div class="empty">Waiting for the optimizer… (runs every ~10 s)</div></div>
+      <div id="proposals"><div class="empty">Waiting for the optimizer… (runs every ~30 s, keeps the 5 most recent)</div></div>
     </section>
     <section class="card">
       <h2>Audit log</h2>
@@ -241,6 +241,7 @@ fetch("/api/audit").then(r => r.json()).then(list => list.reverse().forEach(rend
 const es = new EventSource("/events");
 es.addEventListener("tick", (ev) => renderTick(JSON.parse(ev.data)));
 es.addEventListener("proposal", (ev) => { const p = JSON.parse(ev.data); proposals.set(p.id, p); renderProposals(); });
+es.addEventListener("proposal-expired", (ev) => { const d = JSON.parse(ev.data); proposals.delete(d.id); renderProposals(); });
 es.addEventListener("audit", (ev) => renderAudit(JSON.parse(ev.data)));
 </script>
 </body>
