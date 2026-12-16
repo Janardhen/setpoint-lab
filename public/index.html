@@ -113,6 +113,7 @@
   <aside>
     <section class="card">
       <h2>Optimizer proposals — nothing applies without you</h2>
+      <div class="meta" id="learning-line" style="margin:-6px 0 10px">Optimizer learning: no decisions recorded yet — approve or reject proposals and it learns your preferences and what actually paid off.</div>
       <div id="proposals"><div class="empty">Waiting for the optimizer… (runs every ~30 s, keeps the 5 most recent)</div></div>
     </section>
     <section class="card">
@@ -164,6 +165,7 @@ function renderTick(s) {
   $("s-temp").textContent = s.kpis.temp.toFixed(1);
   $("s-feed").textContent = s.feedGrade.toFixed(1);
   $("s-clock").textContent = "t = " + s.t + "s";
+  if (s.learning) renderLearning(s.learning);
   const h = s.history;
   drawChart($("ch-recovery"), h.map(p => p.recovery), "#3ddc84", 50, 100);
   drawChart($("ch-temp"), h.map(p => p.temp), "#ff6b6b", 30, 70);
@@ -266,6 +268,15 @@ es.addEventListener("tick", (ev) => renderTick(JSON.parse(ev.data)));
 es.addEventListener("proposal", (ev) => { const p = JSON.parse(ev.data); proposals.set(p.id, p); renderProposals(); });
 es.addEventListener("proposal-expired", (ev) => { const d = JSON.parse(ev.data); proposals.delete(d.id); renderProposals(); });
 es.addEventListener("audit", (ev) => renderAudit(JSON.parse(ev.data)));
+es.addEventListener("learning", (ev) => renderLearning(JSON.parse(ev.data)));
+
+function renderLearning(l) {
+  const el = $("learning-line");
+  if (!el) return;
+  el.textContent = l.decisions === 0
+    ? "Optimizer learning: no decisions recorded yet — approve or reject proposals and it learns your preferences and what actually paid off."
+    : `Optimizer learning: ${l.decisions} operator decisions recorded (${l.approved} approved, ${l.rejected} rejected), ${l.measured} payoffs measured — future proposals are ranked with what it has learned.`;
+}
 </script>
 </body>
 </html>
