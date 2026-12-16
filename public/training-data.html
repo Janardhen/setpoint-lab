@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Setpoint Lab — Training Data</title>
+<style>
+  :root {
+    --bg: #0b0f14; --panel: #131a22; --panel2: #0e141b; --line: #22303f;
+    --text: #d7e1ea; --muted: #7d8fa3; --accent: #4cc2ff; --good: #3ddc84;
+    --warn: #ffb454; --bad: #ff6b6b; --copper: #e08a4c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 "SF Mono", ui-monospace, Menlo, Consolas, monospace; }
+  header { padding: 14px 20px; border-bottom: 1px solid var(--line); display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; letter-spacing: .5px; }
+  header h1 span { color: var(--copper); }
+  header .sub { color: var(--muted); font-size: 12px; }
+  header a { color: var(--accent); text-decoration: none; font-size: 13px; }
+  .wrap { padding: 14px 20px; max-width: 1200px; margin: 0 auto; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin: 0 0 10px; }
+  .explain { color: var(--text); font-size: 13px; }
+  .explain b { color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; }
+  .pos { color: var(--good); } .neg { color: var(--bad); } .dim { color: var(--muted); }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 8px; font-size: 11px; background: var(--panel2); border: 1px solid var(--line); }
+  .tag.approved { background: #123524; color: var(--good); }
+  .tag.rejected { background: #3a1a1a; color: var(--bad); }
+  .tag.pending { background: #3a2f12; color: var(--warn); }
+  .scroll { overflow-x: auto; }
+  .empty { color: var(--muted); padding: 8px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Setpoint<span> Lab</span> — Training Data</h1>
+  <div class="sub">every example the optimizer has learned from — refreshes every 3 s</div>
+  <a href="/">← back to the control room</a>
+</header>
+<div class="wrap">
+  <div class="card explain">
+    <h2>How the learning works</h2>
+    Each optimizer proposal is a <b>training example</b>, tagged with a <b>context</b>
+    (which dial, which direction, what the feed grade was). The operator supplies the <b>label</b>:
+    an <b>approval</b> is a trustworthy positive — it <b>raises the context's weight</b>, so similar
+    moves rank higher next time. A <b>rejection changes nothing</b>: it doesn't prove the move was
+    wrong, so it is recorded but never punished. An undecided proposal is an <b>unlabeled</b> example
+    and also changes nothing. Thirty seconds after an approval, the plant is re-measured and the
+    <b>reward</b> — realized gain vs. predicted gain — is added to the example; rewards are measured
+    reality, so a string of losing approvals can pull a weight back down. A candidate must still beat
+    the raw physics model before any learned weight applies: <b>learning promotes, physics vetoes</b>.
+  </div>
+
+  <div class="card">
+    <h2>Learned weights by context</h2>
+    <div class="scroll"><table id="weights">
+      <thead><tr><th>Context</th><th>Proposed</th><th>Approved (+)</th><th>Rejected (no effect)</th><th>Avg realized gain</th><th>Payoffs measured</th><th>Weight (score bonus $/h)</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <div class="empty" id="weights-empty">No contexts yet — proposals will create them.</div>
+  </div>
+
+  <div class="card">
+    <h2>All training examples</h2>
+    <div class="scroll"><table id="history">
+      <thead><tr><th>#</th><th>When</th><th>Context</th><th>Move</th><th>Predicted gain</th><th>Label</th><th>Reward (realized)</th><th>Weight effect</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <div class="empty" id="history-empty">No proposals yet.</div>
+  </div>
+
+  <div class="card">
+    <h2>Dataset summary</h2>
+    <div id="summary" class="explain">—</div>
+  </div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt$ = (v) => v === null || v === undefined ? "—" : `${v >= 0 ? "+" : ""}$${Number(v).toFixed(1)}/h`;
+
+async function load() {
+  const d = await (await fetch("/api/training-data")).json();
+
+  const wb = $("weights").querySelector("tbody");
+  wb.innerHTML = "";
+  $("weights-empty").style.display = d.contexts.length ? "none" : "block";
+  for (const c of d.contexts) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${c.context}</td><td>${c.proposed}</td><td class="pos">${c.approved}</td>` +
+      `<td class="dim">${c.rejected}</td><td>${fmt$(c.avgRealizedGain)}</td><td>${c.payoffsMeasured}</td>` +
+      `<td class="${c.weight > 0 ? "pos" : c.weight < 0 ? "neg" : "dim"}">${c.weight >= 0 ? "+" : ""}${c.weight.toFixed(2)}</td>`;
+    wb.appendChild(tr);
+  }
+
+  const hb = $("history").querySelector("tbody");
+  hb.innerHTML = "";
+  $("history-empty").style.display = d.history.length ? "none" : "block";
+  for (const h of d.history) {
+    const effect = h.status === "approved" ? '<span class="pos">weight ↑</span>'
+      : h.status === "rejected" ? '<span class="dim">none (recorded only)</span>'
+      : '<span class="dim">none (unlabeled)</span>';
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${h.id}</td><td class="dim">${new Date(h.at).toLocaleTimeString()}</td><td>${h.context}</td>` +
+      `<td>${h.variable} ${h.from} → ${h.to}</td><td>${fmt$(h.predictedGain)}</td>` +
+      `<td><span class="tag ${h.status}">${h.status}</span></td><td>${fmt$(h.realizedGain)}</td><td>${effect}</td>`;
+    hb.appendChild(tr);
+  }
+
+  const s = d.summary;
+  $("summary").textContent = `${s.decisions} labeled examples (${s.approved} approved, ${s.rejected} rejected — recorded, no weight effect), ${s.measured} rewards measured. Unlabeled and rejected examples never change a weight.`;
+}
+load();
+setInterval(load, 3000);
+</script>
+</body>
+</html>

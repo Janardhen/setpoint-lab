@@ -113,7 +113,7 @@
   <aside>
     <section class="card">
       <h2>Optimizer proposals — nothing applies without you</h2>
-      <div class="meta" id="learning-line" style="margin:-6px 0 10px">Optimizer learning: no decisions recorded yet — approve or reject proposals and it learns your preferences and what actually paid off.</div>
+      <div class="meta" id="learning-line" style="margin:-6px 0 10px">Optimizer learning: no decisions recorded yet — approvals raise the weights of similar moves; rejections and undecided proposals change nothing. <a href="/training-data" style="color:var(--accent)">View training data →</a></div>
       <div id="proposals"><div class="empty">Waiting for the optimizer… (runs every ~30 s, keeps the 5 most recent)</div></div>
     </section>
     <section class="card">
@@ -273,9 +273,10 @@ es.addEventListener("learning", (ev) => renderLearning(JSON.parse(ev.data)));
 function renderLearning(l) {
   const el = $("learning-line");
   if (!el) return;
-  el.textContent = l.decisions === 0
-    ? "Optimizer learning: no decisions recorded yet — approve or reject proposals and it learns your preferences and what actually paid off."
-    : `Optimizer learning: ${l.decisions} operator decisions recorded (${l.approved} approved, ${l.rejected} rejected), ${l.measured} payoffs measured — future proposals are ranked with what it has learned.`;
+  el.innerHTML = (l.decisions === 0
+    ? "Optimizer learning: no decisions recorded yet — approvals raise the weights of similar moves; rejections and undecided proposals change nothing."
+    : `Optimizer learning: ${l.approved} approvals recorded (weights updated), ${l.rejected} rejections (no weight effect), ${l.measured} rewards measured — future proposals are ranked with what it has learned.`) +
+    ' <a href="/training-data" style="color:var(--accent)">View training data →</a>';
 }
 </script>
 </body>
