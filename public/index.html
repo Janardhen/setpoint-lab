@@ -197,10 +197,26 @@ function renderProposals() {
   }
 }
 
+// Proposals live in server memory, so a server restart (Render free-tier
+// sleep, a redeploy) orphans the cards on screen. Re-syncing replaces the
+// local queue wholesale with whatever the server actually holds.
+async function syncProposals() {
+  try {
+    const s = await (await fetch("/api/state")).json();
+    proposals.clear();
+    s.proposals.forEach(p => proposals.set(p.id, p));
+    renderProposals();
+  } catch { /* server unreachable; next reconnect retries */ }
+}
+
 async function act(id, action) {
   const res = await fetch(`/api/proposals/${id}/${action}`, { method: "POST" });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok && data.error) showAlert(data.error);
+  if (!res.ok) {
+    if (data.error) showAlert(`${data.error} — the queue has been refreshed.`);
+    await syncProposals(); // drop stale cards instead of leaving dead buttons
+    return;
+  }
   if (data.proposal) { proposals.set(data.proposal.id, data.proposal); renderProposals(); }
 }
 
@@ -239,6 +255,13 @@ fetch("/api/state").then(r => r.json()).then(s => {
 fetch("/api/audit").then(r => r.json()).then(list => list.reverse().forEach(renderAudit));
 
 const es = new EventSource("/events");
+let esConnectedOnce = false;
+es.onopen = () => {
+  // A reconnect means the server may have restarted while we were away —
+  // resync the queue so no stale cards survive.
+  if (esConnectedOnce) syncProposals();
+  esConnectedOnce = true;
+};
 es.addEventListener("tick", (ev) => renderTick(JSON.parse(ev.data)));
 es.addEventListener("proposal", (ev) => { const p = JSON.parse(ev.data); proposals.set(p.id, p); renderProposals(); });
 es.addEventListener("proposal-expired", (ev) => { const d = JSON.parse(ev.data); proposals.delete(d.id); renderProposals(); });
