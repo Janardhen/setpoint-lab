@@ -279,6 +279,18 @@ function runOptimizer(reason = "scheduled") {
     return null;
   }
 
+  // Don't stack duplicates: if this exact move is already sitting in the
+  // queue undecided, it stays ONE standing recommendation. A real control
+  // room doesn't re-issue the identical advice every cycle — the operator
+  // hasn't answered yet, so the state (and the best move) hasn't changed.
+  const duplicate = [...proposals.values()].find(
+    (p) => p.status === "pending" && p.variable === best.key && p.to === best.candidate[best.key]
+  );
+  if (duplicate) {
+    audit({ type: "optimizer", action: "no-proposal", reason, detail: `Best move (${best.key} → ${best.candidate[best.key]}) is already pending as proposal #${duplicate.id} — not duplicated.` });
+    return null;
+  }
+
   const { label, unit } = ENVELOPE[best.key];
   const dRec = best.kpis.recovery - current.recovery;
   const dEnergy = best.kpis.energyPerKg - current.energyPerKg;
