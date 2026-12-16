@@ -1,4 +1,4 @@
-// PlantOS-Lite — a small-scale simulation of a plant optimization loop.
+// Setpoint Lab — a small-scale simulation of a plant optimization loop.
 //
 //   sensors (simulated) -> state -> optimizer PROPOSES set-point changes
 //   -> safety envelope checks -> operator approves/rejects -> audit log
@@ -311,6 +311,6 @@ setTimeout(() => runOptimizer("startup"), 3000);
 setInterval(() => runOptimizer("scheduled"), 30000);
 
 app.listen(PORT, () => {
-  audit({ type: "system", action: "start", detail: `PlantOS-Lite started on port ${PORT}.` });
-  console.log(`PlantOS-Lite running at http://localhost:${PORT}`);
+  audit({ type: "system", action: "start", detail: `Setpoint Lab started on port ${PORT}.` });
+  console.log(`Setpoint Lab running at http://localhost:${PORT}`);
 });

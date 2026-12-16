@@ -1,4 +1,4 @@
-# Talking Points — PlantOS-Lite (for the Mariana Minerals screen)
+# Talking Points — Setpoint Lab (for the Mariana Minerals screen)
 
 **Framing, say it up front:** "I read about how PlantOS works — inline sensing
 instead of weekly sampling, a model proposing set-points, operators staying in
@@ -8,7 +8,7 @@ the architecture and the operator workflow are the real part."
 
 ## Feature → PlantOS loop → my real experience
 
-| PlantOS-Lite feature | Mariana's published PlantOS loop | What I can honestly connect it to at Thryv |
+| Setpoint Lab feature | Mariana's published PlantOS loop | What I can honestly connect it to at Thryv |
 |---|---|---|
 | 1 s simulated sensor ticks streamed over SSE | Inline sensing replacing weekly manual sampling — decisions on live data, not stale samples | My personal WebSocket livestreaming project — same push-not-poll pattern; I chose SSE here because the stream is one-directional and SSE is simpler and auto-reconnects |
 | Optimizer proposes, never applies | The world-model/RL loop *proposes* plant set-points; it doesn't silently actuate | At Thryv I built automated AI jobs that fetch and analyze application logs and vulnerability reports and **suggest fixes** — same propose-don't-apply pattern, a human reviews before anything changes |

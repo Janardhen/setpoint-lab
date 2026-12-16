@@ -1,4 +1,4 @@
-# PlantOS-Lite
+# Setpoint Lab
 
 A small-scale, runnable simulation of a plant optimization loop for a copper
 SX–EW (solvent extraction → electrowinning) line — built to explore, in code,
