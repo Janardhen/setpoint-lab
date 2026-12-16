@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 4300;
 const AUDIT_FILE = path.join(__dirname, "data", "audit.jsonl");
+const LEARNING_FILE = path.join(__dirname, "data", "learning.json");
 fs.mkdirSync(path.dirname(AUDIT_FILE), { recursive: true });
 
 // ---------------------------------------------------------------------------
@@ -160,6 +161,7 @@ function snapshot() {
     kpis: Object.fromEntries(Object.entries(state.kpis).map(([k, v]) => [k, +v.toFixed(2)])),
     history: state.history,
     envelope: ENVELOPE,
+    learning: learningSummary(),
   };
 }
 
@@ -174,7 +176,63 @@ function audit(event) {
 }
 
 // ---------------------------------------------------------------------------
-// Optimizer — every ~10s, search small candidate moves, PROPOSE the best.
+// Learning layer — a contextual bandit over operator decisions.
+// Every proposal carries a context: (variable, direction, feed-grade band).
+// Approvals/rejections are preference labels; 30 s after an approval we
+// measure the objective again and record the REALIZED gain vs. what was
+// predicted — a reward signal. Future candidates in a context earn a bonus
+// (or penalty) from that history, so the optimizer gradually proposes moves
+// this operator accepts AND that actually paid off. Physics still vetoes:
+// a candidate must improve the raw model score before any bonus applies.
+// Stats persist to data/learning.json so learning survives restarts.
+// ---------------------------------------------------------------------------
+const learning = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(LEARNING_FILE, "utf8"));
+  } catch {
+    return { contexts: {} };
+  }
+})();
+function saveLearning() {
+  fs.writeFileSync(LEARNING_FILE, JSON.stringify(learning, null, 2));
+}
+function gradeBand(g) {
+  return g < 23 ? "low" : g > 29 ? "high" : "mid";
+}
+function contextKey(variable, delta, feedGrade) {
+  return `${variable}:${delta > 0 ? "up" : "down"}:${gradeBand(feedGrade)}`;
+}
+function ctxStats(key) {
+  if (!learning.contexts[key]) learning.contexts[key] = { approved: 0, rejected: 0, payoffSum: 0, payoffCount: 0 };
+  return learning.contexts[key];
+}
+function learningBonus(key) {
+  const c = learning.contexts[key];
+  if (!c || c.approved + c.rejected === 0) return { bonus: 0, note: null };
+  const acceptRate = (c.approved + 1) / (c.approved + c.rejected + 2); // Laplace-smoothed
+  let bonus = 7 * (acceptRate - 0.5);
+  let payoffNote = "";
+  if (c.payoffCount > 0) {
+    const avg = c.payoffSum / c.payoffCount;
+    bonus += Math.max(-8, Math.min(8, avg * 0.25));
+    payoffNote = `, realized ${avg >= 0 ? "+" : ""}$${avg.toFixed(0)}/h avg over ${c.payoffCount} measured`;
+  }
+  const note =
+    c.approved + c.rejected >= 2
+      ? `Learned: operators approved ${c.approved} of ${c.approved + c.rejected} similar moves${payoffNote}.`
+      : null;
+  return { bonus, note };
+}
+function learningSummary() {
+  let approved = 0, rejected = 0, measured = 0;
+  for (const c of Object.values(learning.contexts)) {
+    approved += c.approved; rejected += c.rejected; measured += c.payoffCount;
+  }
+  return { decisions: approved + rejected, approved, rejected, measured };
+}
+
+// ---------------------------------------------------------------------------
+// Optimizer — every 30 s, search small candidate moves, PROPOSE the best.
 // ---------------------------------------------------------------------------
 let proposalSeq = 0;
 const proposals = new Map(); // id -> proposal
@@ -192,8 +250,12 @@ function runOptimizer(reason = "scheduled") {
       if (!check.ok) continue; // optimizer never proposes outside the envelope
       const k = modelKPIs(candidate, state.feedGrade);
       const s = score(k);
-      if (s > currentScore + 2.0 && (!best || s > best.score)) {
-        best = { key, delta: d, candidate, kpis: k, score: s };
+      // Learning may promote a physically-good move, never resurrect a bad
+      // one: the raw model score must still beat the status quo.
+      const { bonus, note } = learningBonus(contextKey(key, d, state.feedGrade));
+      const effective = s + bonus;
+      if (s > currentScore && effective > currentScore + 2.0 && (!best || effective > best.score)) {
+        best = { key, delta: d, candidate, kpis: k, score: effective, modelScore: s, learnedNote: note };
       }
     }
   }
@@ -214,9 +276,12 @@ function runOptimizer(reason = "scheduled") {
     variable: best.key,
     from: state.setpoints[best.key],
     to: best.candidate[best.key],
+    context: contextKey(best.key, best.delta, state.feedGrade),
+    predictedGain: +(best.modelScore - currentScore).toFixed(1),
     rationale:
       `${label} ${state.setpoints[best.key]} → ${best.candidate[best.key]} ${unit}: ` +
-      `feed grade is ${state.feedGrade.toFixed(1)} g/L and the model favours this move at current conditions.`,
+      `feed grade is ${state.feedGrade.toFixed(1)} g/L and the model favours this move at current conditions.` +
+      (best.learnedNote ? ` ${best.learnedNote}` : ""),
     predicted: `${fmt(dRec)}% recovery, ${fmt(dEnergy)} kWh/kg energy, ${fmt(dProd)} kg/h production`,
     createdAt: new Date().toISOString(),
   };
@@ -278,10 +343,27 @@ app.post("/api/proposals/:id/approve", (req, res) => {
     broadcast("proposal", p);
     return res.status(422).json({ error: check.violations.join("; "), proposal: p });
   }
+  const baselineScore = score(modelKPIs(state.setpoints, state.feedGrade));
   state.setpoints[p.variable] = p.to;
   p.status = "approved";
+  const st = ctxStats(p.context);
+  st.approved += 1;
+  saveLearning();
   audit({ type: "operator", action: "approve", proposalId: p.id, variable: p.variable, from: p.from, to: p.to });
   broadcast("proposal", p);
+  broadcast("learning", learningSummary());
+  // Reward measurement: 30 s later, compare the objective to the baseline
+  // captured just before the move was applied. Feed drift confounds this —
+  // it's a toy reward signal, and the audit entry says so.
+  setTimeout(() => {
+    const realized = +(score(modelKPIs(state.setpoints, state.feedGrade)) - baselineScore).toFixed(1);
+    const c = ctxStats(p.context);
+    c.payoffSum += realized;
+    c.payoffCount += 1;
+    saveLearning();
+    audit({ type: "learning", action: "payoff", proposalId: p.id, context: p.context, detail: `Realized gain ${realized >= 0 ? "+" : ""}$${realized}/h vs predicted +$${p.predictedGain}/h (30 s window, feed drift included).` });
+    broadcast("learning", learningSummary());
+  }, 30000);
   res.json({ ok: true, proposal: p, setpoints: state.setpoints });
 });
 
@@ -289,8 +371,12 @@ app.post("/api/proposals/:id/reject", (req, res) => {
   const p = proposals.get(Number(req.params.id));
   if (!p || p.status !== "pending") return res.status(404).json({ error: "No pending proposal with that id." });
   p.status = "rejected";
+  const st = ctxStats(p.context);
+  st.rejected += 1;
+  saveLearning();
   audit({ type: "operator", action: "reject", proposalId: p.id, variable: p.variable, from: p.from, to: p.to });
   broadcast("proposal", p);
+  broadcast("learning", learningSummary());
   res.json({ ok: true, proposal: p });
 });
 

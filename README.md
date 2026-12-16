@@ -24,6 +24,17 @@ npm start
 Node 18+. No build step, no database. State is in memory; the audit log is an
 append-only file at `data/audit.jsonl`.
 
+**Learning layer.** Operator decisions are training data: every proposal is
+tagged with a context (variable, direction, feed-grade band), approvals and
+rejections are recorded as preferences, and 30 s after each approval the
+objective is re-measured to record the realized gain vs. the predicted one.
+A contextual-bandit bonus then re-ranks future proposals toward moves this
+operator accepts that actually paid off — physics still vetoes, since a
+candidate must improve the raw model score before any learned bonus applies.
+Stats persist in `data/learning.json`. It is deliberately the first rung of
+the ladder: supervised, human-in-the-loop learning now; the dataset it
+accumulates is what a future RL controller would train on.
+
 ## What to try
 
 1. Watch the telemetry tick (1 s) — feed grade, recovery, energy/kg.

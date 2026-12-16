@@ -23,7 +23,7 @@ the architecture and the operator workflow are the real part."
    grade, flow, current density, acid — recovery, energy per kilo, production
    updating every second. That's the inline-sensing idea: no weekly sample,
    the state is always current."
-2. *(0:20, a proposal is pending — or click "Run optimizer now")* "Every ten
+2. *(0:20, a proposal is pending — or click "Run optimizer now")* "Every thirty
    seconds the optimizer looks at the current state and proposes a set-point
    change — with its reasoning and predicted effect in plain language. It
    cannot apply it. I have to approve it." *(Click Approve.)* "Watch recovery
@@ -55,7 +55,12 @@ than applying them. When a system is new, a wrong silent action costs more
 trust than a missed optimization. Propose-and-approve also generates the
 training signal — every approval and rejection is labelled data about what
 operators actually accept — so you can earn your way toward more automation
-with evidence. I'd want the same ramp here."
+with evidence. I'd want the same ramp here. In fact the demo already takes
+the first step: a small contextual-bandit layer learns from my decisions and
+from whether approved moves actually delivered their predicted gain, and it
+re-ranks proposals accordingly — physics still vetoes, learning only
+promotes. The audit log is the dataset an RL controller would eventually
+train on; the approvals are how you earn the right to build it."
 
 **Q: "How would this scale to a real plant with hundreds of sensors?"**
 A: "Three changes. First, decouple ingestion from the loop — a time-series
