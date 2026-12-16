@@ -45,19 +45,21 @@
     <h2>How the learning works</h2>
     Each optimizer proposal is a <b>training example</b>, tagged with a <b>context</b>
     (which dial, which direction, what the feed grade was). The operator supplies the <b>label</b>:
-    an <b>approval</b> is a trustworthy positive — it <b>raises the context's weight</b>, so similar
-    moves rank higher next time. A <b>rejection changes nothing</b>: it doesn't prove the move was
-    wrong, so it is recorded but never punished. An undecided proposal is an <b>unlabeled</b> example
-    and also changes nothing. Thirty seconds after an approval, the plant is re-measured and the
-    <b>reward</b> — realized gain vs. predicted gain — is added to the example; rewards are measured
-    reality, so a string of losing approvals can pull a weight back down. A candidate must still beat
-    the raw physics model before any learned weight applies: <b>learning promotes, physics vetoes</b>.
+    an <b>approval</b> is a positive label — it <b>raises the context's weight</b>, so similar moves
+    rank higher next time. A <b>rejection</b> is a negative label — it <b>lowers the weight at half
+    strength</b>, because a rejection is a noisier signal: usually it means "wrong move", sometimes
+    only "wrong moment". A proposal that is <b>neither approved nor rejected</b> is an <b>unlabeled</b>
+    example and changes nothing at all. Thirty seconds after an approval, the plant is re-measured
+    and the <b>reward</b> — realized gain vs. predicted gain — is added to the example; rewards are
+    measured reality, so a string of losing approvals can pull a weight back down. A candidate must
+    still beat the raw physics model before any learned weight applies:
+    <b>learning promotes, physics vetoes</b>.
   </div>
 
   <div class="card">
     <h2>Learned weights by context</h2>
     <div class="scroll"><table id="weights">
-      <thead><tr><th>Context</th><th>Proposed</th><th>Approved (+)</th><th>Rejected (no effect)</th><th>Avg realized gain</th><th>Payoffs measured</th><th>Weight (score bonus $/h)</th></tr></thead>
+      <thead><tr><th>Context</th><th>Proposed</th><th>Approved (+)</th><th>Rejected (−, half strength)</th><th>Avg realized gain</th><th>Payoffs measured</th><th>Weight (score bonus $/h)</th></tr></thead>
       <tbody></tbody>
     </table></div>
     <div class="empty" id="weights-empty">No contexts yet — proposals will create them.</div>
@@ -100,7 +102,7 @@ async function load() {
   $("history-empty").style.display = d.history.length ? "none" : "block";
   for (const h of d.history) {
     const effect = h.status === "approved" ? '<span class="pos">weight ↑</span>'
-      : h.status === "rejected" ? '<span class="dim">none (recorded only)</span>'
+      : h.status === "rejected" ? '<span class="neg">weight ↓ (half)</span>'
       : '<span class="dim">none (unlabeled)</span>';
     const tr = document.createElement("tr");
     tr.innerHTML = `<td>${h.id}</td><td class="dim">${new Date(h.at).toLocaleTimeString()}</td><td>${h.context}</td>` +
@@ -110,7 +112,7 @@ async function load() {
   }
 
   const s = d.summary;
-  $("summary").textContent = `${s.decisions} labeled examples (${s.approved} approved, ${s.rejected} rejected — recorded, no weight effect), ${s.measured} rewards measured. Unlabeled and rejected examples never change a weight.`;
+  $("summary").textContent = `${s.decisions} labeled examples (${s.approved} approved, ${s.rejected} rejected at half strength), ${s.measured} rewards measured. Unlabeled examples never change a weight.`;
 }
 load();
 setInterval(load, 3000);
