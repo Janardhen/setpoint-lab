@@ -218,25 +218,22 @@ function ctxStats(key) {
   return learning.contexts[key];
 }
 function learningBonus(key) {
-  // APPROVAL-ONLY learning (operator's rule): an approval is a trustworthy
-  // positive label — the move was judged correct. A rejection proves
-  // nothing (the operator may have other reasons), so rejections are
-  // recorded for display but NEVER lower a weight. Pending = no label.
+  // Labels (operator's rule): approval = positive label, weight up.
+  // Rejection = negative label, weight down — at HALF strength, because a
+  // rejection is a noisier signal (usually "wrong move", sometimes "wrong
+  // moment"). Neither approved nor rejected = unlabeled, no change at all.
   const c = learning.contexts[key];
-  if (!c || c.approved === 0) return { bonus: 0, note: null };
-  let bonus = Math.min(6, c.approved * 1.2); // grows with each approval, capped
+  if (!c || (c.approved === 0 && c.rejected === 0)) return { bonus: 0, note: null };
+  let bonus = Math.min(6, c.approved * 1.2) - Math.min(4, c.rejected * 0.6);
   let payoffNote = "";
   if (c.payoffCount > 0) {
     const avg = c.payoffSum / c.payoffCount;
-    // The reward signal is measured reality, so it may pull the weight
-    // down if approved moves keep losing money — that's the plant talking,
-    // not an ambiguous human signal.
     bonus += Math.max(-8, Math.min(8, avg * 0.25));
     payoffNote = `, realized ${avg >= 0 ? "+" : ""}$${avg.toFixed(0)}/h avg over ${c.payoffCount} measured`;
   }
   const note =
-    c.approved >= 2
-      ? `Learned: operators approved ${c.approved} similar moves${payoffNote}.`
+    c.approved + c.rejected >= 2
+      ? `Learned: operators approved ${c.approved} and rejected ${c.rejected} similar moves${payoffNote}.`
       : null;
   return { bonus, note };
 }
@@ -353,8 +350,8 @@ app.get("/api/state", (_req, res) => res.json({ ...snapshot(), proposals: [...pr
 
 // The full training dataset behind the learning layer — every proposal ever
 // made, its label (approved / rejected / undecided), its reward once
-// measured, and the learned weight per context. Approval raises a weight;
-// rejection and indecision change nothing.
+// measured, and the learned weight per context. Approval raises a weight,
+// rejection lowers it at half strength, indecision changes nothing.
 app.get("/api/training-data", (_req, res) => {
   const contexts = Object.entries(learning.contexts).map(([key, c]) => {
     const [variable, direction, band] = key.split(":");
@@ -363,7 +360,7 @@ app.get("/api/training-data", (_req, res) => {
       context: key, variable, direction, band,
       proposed: learning.history.filter((h) => h.context === key).length,
       approved: c.approved,
-      rejected: c.rejected, // display only — never affects the weight
+      rejected: c.rejected, // negative label — lowers the weight at half strength
       avgRealizedGain: c.payoffCount ? +(c.payoffSum / c.payoffCount).toFixed(1) : null,
       payoffsMeasured: c.payoffCount,
       weight: +bonus.toFixed(2),
@@ -431,7 +428,7 @@ app.post("/api/proposals/:id/reject", (req, res) => {
   if (!p || p.status !== "pending") return res.status(404).json({ error: "No pending proposal with that id." });
   p.status = "rejected";
   const st = ctxStats(p.context);
-  st.rejected += 1; // counted for display only — rejections never move weights
+  st.rejected += 1; // negative label — lowers the context weight at half strength
   const heR = historyEntry(p.id);
   if (heR) heR.status = "rejected";
   saveLearning();

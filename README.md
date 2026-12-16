@@ -26,10 +26,11 @@ append-only file at `data/audit.jsonl`.
 
 **Learning layer.** Operator decisions are training data: every proposal is
 tagged with a context (variable, direction, feed-grade band) and kept as a
-training example. Learning is **approval-only** by design — an approval is a
-trustworthy positive label and raises that context's weight; a rejection
-proves nothing (the operator may have other reasons), so rejections and
-undecided proposals are recorded but never change a weight. Thirty seconds
+training example. An approval is a positive label and raises that context's
+weight; a rejection is a negative label and lowers it at **half strength**
+(a rejection is a noisier signal — usually "wrong move", sometimes only
+"wrong moment"); a proposal that is neither approved nor rejected is
+unlabeled and changes nothing. Thirty seconds
 after each approval the objective is re-measured and the realized gain vs.
 the predicted one is stored as the reward; rewards are measured reality, so
 losing approvals can pull a weight back down. The learned bonus re-ranks
