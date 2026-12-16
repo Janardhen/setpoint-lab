@@ -194,6 +194,16 @@ function runOptimizer(reason = "scheduled") {
     createdAt: new Date().toISOString(),
   };
   proposals.set(proposal.id, proposal);
+  // Keep at most 5 pending proposals — expire the oldest so the queue
+  // always shows the most recent thinking, never an overwhelming stack.
+  const pending = [...proposals.values()].filter((p) => p.status === "pending");
+  while (pending.length > 5) {
+    const oldest = pending.shift();
+    oldest.status = "expired";
+    proposals.delete(oldest.id);
+    audit({ type: "proposal", action: "expired", proposalId: oldest.id, variable: oldest.variable, from: oldest.from, to: oldest.to });
+    broadcast("proposal-expired", { id: oldest.id });
+  }
   audit({ type: "proposal", action: "proposed", proposalId: proposal.id, variable: proposal.variable, from: proposal.from, to: proposal.to, rationale: proposal.rationale, predicted: proposal.predicted });
   broadcast("proposal", proposal);
   return proposal;
@@ -298,7 +308,7 @@ app.post("/api/reset", (_req, res) => {
 
 setInterval(tick, 1000);
 setTimeout(() => runOptimizer("startup"), 3000);
-setInterval(() => runOptimizer("scheduled"), 10000);
+setInterval(() => runOptimizer("scheduled"), 30000);
 
 app.listen(PORT, () => {
   audit({ type: "system", action: "start", detail: `PlantOS-Lite started on port ${PORT}.` });
