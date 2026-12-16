@@ -1,0 +1,1 @@
+{"dependencies":{"express":"^4.19.2"},"description":"A small-scale simulation of an SX-EW plant optimization loop: inline sensing -> model proposes set-points -> safety envelope -> operator approval -> audit log.","license":"MIT","main":"server.js","name":"plantos-lite","private":true,"scripts":{"start":"node server.js"},"type":"module","version":"0.1.0"}
