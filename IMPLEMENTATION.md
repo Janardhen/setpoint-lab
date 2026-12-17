@@ -3,6 +3,64 @@
 *An implementation report with the exact code, written 2026-12-16.
 Repo: github.com/Janardhen/setpoint-lab · Live: https://setpoint-lab.onrender.com*
 
+
+## Plain-English glossary (no shortcuts)
+
+Every shortened term used in this report, spelled out:
+
+- **SSE — Server-Sent Events.** A way for the server to *push* updates to
+  the browser over one connection that stays open. The alternative is
+  "polling": the browser asking "anything new?" every few seconds. Polling
+  is you calling the restaurant every minute to ask if your table is
+  ready; SSE is the restaurant keeping your number and calling *you* the
+  moment it is. SSE flows one way only (server → browser), which fits a
+  plant: the server pushes new sensor numbers every second, and when the
+  browser needs to talk back (an approval), it sends an ordinary request.
+- **KPI — Key Performance Indicator.** The few numbers that define whether
+  things are going well. Here: recovery %, production kg/h, energy per kg,
+  reagent kg/h.
+- **Set-point.** A dial setting the plant is told to hold — e.g. "flow rate
+  = 122 L/min". The optimizer proposes set-point changes.
+- **Feed grade.** How much copper is dissolved in the incoming liquid
+  (grams per liter). Set by the upstream process; the control room cannot
+  change it, only react to it.
+- **Envelope (safety envelope).** The set of hard limits a set-point must
+  satisfy, including derived ones (the temperature a setting would cause).
+- **API — Application Programming Interface.** The fixed set of web
+  addresses the browser uses to talk to the server (`/api/state`,
+  `/api/proposals/:id/approve`, …). A contract: ask this way, get that back.
+- **JSON — JavaScript Object Notation.** The text format those answers are
+  written in: `{ "recovery": 83.3 }`. Humans can read it; programs parse it.
+- **Training example.** One recorded proposal plus everything known about
+  it: the situation (context), the suggested move, the human's decision
+  (label), and the measured outcome (reward).
+- **Context.** The situation a proposal was made in, written as
+  `dial:direction:feed-band` — e.g. `flowRate:up:mid`.
+- **Label.** The human's verdict on an example: approved (positive) or
+  rejected (negative). No verdict = unlabeled.
+- **Reward.** A measured outcome used for learning — here, the realized
+  dollar-per-hour gain 30 seconds after an approval, compared with what
+  was predicted.
+- **Weight.** A learned number attached to a context that nudges future
+  rankings: approvals push it up, rejections push it down at half
+  strength, measured rewards adjust it further.
+- **Contextual bandit.** The learning algorithm used here. Named after a
+  gambler facing many slot machines ("bandits") who must learn which pays
+  best *while* playing: it balances using what it has learned (exploit)
+  against the current best knowledge. "Contextual" = the best choice
+  depends on the situation, so it learns per situation, not globally. It
+  is the standard step between fixed rules and full reinforcement
+  learning.
+- **RL — Reinforcement Learning.** Learning by trial, error, and reward
+  over long sequences of decisions — the technique Mariana's public
+  PlantOS material describes. Our bandit is its simpler ancestor: it
+  learns from single decisions and their immediate rewards.
+- **RLHF — Reinforcement Learning from Human Feedback.** Training a system
+  using human approvals/rejections as the reward signal — the same label
+  idea this demo uses, at much larger scale.
+- **Deploy.** Publishing the program so it runs on a public server
+  (here: pushing code to GitHub, which Render picks up automatically).
+
 ## 0. The whole system on one page
 
 Setpoint Lab is a single Node.js program (`server.js`, ~500 lines) plus two
